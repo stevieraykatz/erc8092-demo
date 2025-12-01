@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { type Address, isAddress } from 'viem'
+import { type Address, type Hex, isAddress, isHex } from 'viem'
 import { useConnection, useConnect, useConnectors, useDisconnect, useSwitchChain, useSignTypedData, useEnsAddress } from 'wagmi'
 import { baseSepolia, mainnet } from 'wagmi/chains'
 import type { FlowStep, AssociatedAccountRecord, SignedAssociationRecord } from '@/lib/types'
@@ -36,6 +36,7 @@ export function ControlPanel({
   const isConnected = connection.status === 'connected'
   const address = connection.addresses?.[0]
   const chainId = connection.chainId
+  const chainName = connection.chain?.name
 
   const [approverInput, setApproverInput] = useState('')
   const [initiatorAddress, setInitiatorAddress] = useState<Address | null>(null)
@@ -43,6 +44,12 @@ export function ControlPanel({
   const [isProcessing, setIsProcessing] = useState(false)
   const [awaitingInitiatorConnect, setAwaitingInitiatorConnect] = useState(true)
   const [awaitingApproverConnect, setAwaitingApproverConnect] = useState(false)
+  
+  // Optional AAR fields
+  const [showAdvanced, setShowAdvanced] = useState(false)
+  const [validUntilInput, setValidUntilInput] = useState('')
+  const [interfaceIdInput, setInterfaceIdInput] = useState('')
+  const [dataInput, setDataInput] = useState('')
 
   // ENS resolution - check if input looks like an ENS name
   const isEnsName = approverInput.includes('.') && !approverInput.startsWith('0x')
@@ -54,12 +61,16 @@ export function ControlPanel({
   // The effective approver address (resolved ENS or raw input)
   const effectiveApproverAddress: Address | null = resolvedAddress ?? (isAddress(approverInput) ? approverInput as Address : null)
 
-  // Prompt to switch to Base Sepolia if on wrong chain
-  useEffect(() => {
-    if (isConnected && chainId && chainId !== baseSepolia.id) {
-      switchChain({ chainId: baseSepolia.id })
-    }
-  }, [isConnected, chainId, switchChain])
+  // Check if approver matches initiator
+  const isSameAsInitiator = !!(initiatorAddress && effectiveApproverAddress && 
+    effectiveApproverAddress.toLowerCase() === initiatorAddress.toLowerCase())
+
+  // Check if on wrong chain
+  const isWrongChain = isConnected && chainId !== baseSepolia.id
+
+  const handleSwitchNetwork = () => {
+    switchChain({ chainId: baseSepolia.id })
+  }
 
   // Track when wallet disconnects so we can detect new connections
   useEffect(() => {
@@ -120,6 +131,36 @@ export function ControlPanel({
       setError('Must be different from initiator')
       return
     }
+    
+    // Validate optional fields
+    let validUntil = 0n
+    if (validUntilInput) {
+      const timestamp = parseInt(validUntilInput, 10)
+      if (isNaN(timestamp) || timestamp < 0) {
+        setError('Invalid validUntil timestamp')
+        return
+      }
+      validUntil = BigInt(timestamp)
+    }
+    
+    let interfaceId: Hex = '0x00000000'
+    if (interfaceIdInput) {
+      if (!isHex(interfaceIdInput) || interfaceIdInput.length !== 10) {
+        setError('Interface ID must be 4 bytes (e.g., 0x12345678)')
+        return
+      }
+      interfaceId = interfaceIdInput as Hex
+    }
+    
+    let data: Hex = '0x'
+    if (dataInput) {
+      if (!isHex(dataInput)) {
+        setError('Data must be valid hex (e.g., 0x1234)')
+        return
+      }
+      data = dataInput as Hex
+    }
+    
     setError(null)
     
     // Create the AAR
@@ -128,16 +169,14 @@ export function ControlPanel({
       initiator: addressToErc7930(initiatorAddress, baseSepolia.id),
       approver: addressToErc7930(effectiveApproverAddress, baseSepolia.id),
       validAt: now,
-      validUntil: 0n, // No expiry
-      interfaceId: '0x00000000',
-      data: '0x',
+      validUntil,
+      interfaceId,
+      data,
     }
     setAar(newAar)
     setSar({
       ...sar,
       record: newAar,
-      initiatorKeyType: KEY_TYPES.K1,
-      approverKeyType: KEY_TYPES.K1,
     })
     setFlowStep('sign-initiator')
   }
@@ -162,6 +201,7 @@ export function ControlPanel({
       setSar({
         ...sar,
         initiatorSignature: signature,
+        initiatorKeyType: KEY_TYPES.K1,
       })
       // Disconnect so user can connect approver wallet
       disconnect()
@@ -193,6 +233,7 @@ export function ControlPanel({
       setSar({
         ...sar,
         approverSignature: signature,
+        approverKeyType: KEY_TYPES.K1,
       })
       setFlowStep('store-association')
     } catch (err) {
@@ -222,6 +263,11 @@ export function ControlPanel({
     setApproverInput('')
     setInitiatorAddress(null)
     setError(null)
+    // Reset optional fields
+    setShowAdvanced(false)
+    setValidUntilInput('')
+    setInterfaceIdInput('')
+    setDataInput('')
     // Set to false - the disconnect tracking useEffect will set to true after disconnect completes
     setAwaitingInitiatorConnect(false)
     setAwaitingApproverConnect(false)
@@ -235,8 +281,8 @@ export function ControlPanel({
     })
     setSar({
       revokedAt: 0n,
-      initiatorKeyType: KEY_TYPES.K1,
-      approverKeyType: KEY_TYPES.K1,
+      initiatorKeyType: 0,
+      approverKeyType: 0,
       initiatorSignature: '0x',
       approverSignature: '0x',
       record: {
@@ -271,8 +317,18 @@ export function ControlPanel({
             <div className="status-item">
               <span className="label">Chain:</span>
               <span className={`value ${chainId === baseSepolia.id ? 'correct-chain' : 'wrong-chain'}`}>
-                {chainId === baseSepolia.id ? 'Base Sepolia' : `Chain ${chainId}`}
+                {chainId === baseSepolia.id ? 'Base Sepolia' : (chainName || `Chain ${chainId}`)}
               </span>
+            </div>
+            <div className="wallet-actions">
+              {isWrongChain && (
+                <button onClick={handleSwitchNetwork} className="switch-network-btn">
+                  Switch to Base Sepolia
+                </button>
+              )}
+              <button onClick={() => disconnect()} className="disconnect-btn">
+                Disconnect
+              </button>
             </div>
           </>
         )}
@@ -314,10 +370,66 @@ export function ControlPanel({
                 ) : null}
               </div>
             )}
+            {isSameAsInitiator && (
+              <div className="same-address-error">
+                Approver must be different from initiator address
+              </div>
+            )}
+            
+            {/* Advanced Options Toggle */}
+            <button 
+              type="button"
+              onClick={() => setShowAdvanced(!showAdvanced)}
+              className="advanced-toggle"
+            >
+              {showAdvanced ? '▼' : '▶'} Advanced Options
+            </button>
+            
+            {showAdvanced && (
+              <div className="advanced-options">
+                <div className="optional-field">
+                  <label className="optional-label">
+                    Valid Until <span className="optional-hint">(Unix timestamp, 0 = no expiry)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={validUntilInput}
+                    onChange={(e) => setValidUntilInput(e.target.value)}
+                    placeholder="0"
+                    className="optional-input"
+                  />
+                </div>
+                <div className="optional-field">
+                  <label className="optional-label">
+                    Interface ID <span className="optional-hint">(bytes4)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={interfaceIdInput}
+                    onChange={(e) => setInterfaceIdInput(e.target.value)}
+                    placeholder="0x00000000"
+                    className="optional-input"
+                  />
+                </div>
+                <div className="optional-field">
+                  <label className="optional-label">
+                    Data <span className="optional-hint">(hex bytes)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={dataInput}
+                    onChange={(e) => setDataInput(e.target.value)}
+                    placeholder="0x"
+                    className="optional-input"
+                  />
+                </div>
+              </div>
+            )}
+            
             <button 
               onClick={handleSubmitApprover} 
               className="primary-btn"
-              disabled={isResolvingEns}
+              disabled={isResolvingEns || isSameAsInitiator}
             >
               {isResolvingEns ? 'Resolving...' : 'Continue'}
             </button>

@@ -54,8 +54,7 @@ export default function Home() {
       {/* Demo Section */}
       <section id="demo-section" className="demo-section">
         <div className="demo-header">
-          <h2>Interactive Demo</h2>
-          <p>Associate two wallets you control using ERC-8092</p>
+          <h3>Associate two wallets you control using ERC-8092</h3>
         </div>
         <Demo />
       </section>

@@ -1,4 +1,5 @@
-import { type Address, type Hex } from 'viem'
+import { type Address, type Hex, toHex } from 'viem'
+import { buildFromPayload } from '@wonderland/interop-addresses'
 
 // Key type constants from ERC-8092
 export const KEY_TYPES = {
@@ -44,13 +45,14 @@ export type FlowStep =
   | 'store-association'
   | 'complete'
 
-// Helper to convert address to ERC-7930 format (simplified for EOAs)
-// For EOAs on EVM chains, we use: chainId (32 bytes) + address (20 bytes)
+// Helper to convert address to ERC-7930 format using interop-addresses library
 export function addressToErc7930(address: Address, chainId: number): Hex {
-  // Simplified: just pad address with chain namespace
-  // Real implementation would follow full ERC-7930 spec
-  const chainIdHex = chainId.toString(16).padStart(8, '0')
-  return `0x${chainIdHex}${address.slice(2).toLowerCase()}` as Hex
+  return buildFromPayload({
+    version: 1,
+    chainType: 'eip155',
+    chainReference: toHex(chainId),
+    address: address,
+  })
 }
 
 // Create empty AAR
@@ -69,8 +71,8 @@ export function createEmptyAAR(): AssociatedAccountRecord {
 export function createEmptySAR(): SignedAssociationRecord {
   return {
     revokedAt: 0n,
-    initiatorKeyType: KEY_TYPES.K1,
-    approverKeyType: KEY_TYPES.K1,
+    initiatorKeyType: 0,
+    approverKeyType: 0,
     initiatorSignature: '0x',
     approverSignature: '0x',
     record: createEmptyAAR(),
