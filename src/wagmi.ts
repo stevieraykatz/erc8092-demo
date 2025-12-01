@@ -1,16 +1,16 @@
 import { cookieStorage, createConfig, createStorage, http } from 'wagmi'
-import { mainnet, sepolia } from 'wagmi/chains'
+import { baseSepolia, mainnet } from 'wagmi/chains'
 
 export function getConfig() {
   return createConfig({
-    chains: [mainnet, sepolia],
+    chains: [baseSepolia, mainnet],
     storage: createStorage({
       storage: cookieStorage,
     }),
     ssr: true,
     transports: {
-      [mainnet.id]: http(),
-      [sepolia.id]: http(),
+      [baseSepolia.id]: http(),
+      [mainnet.id]: http(), // For ENS resolution
     },
   })
 }

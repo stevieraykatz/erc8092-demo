@@ -1,49 +1,64 @@
 'use client'
 
-import { useConnect, useConnection, useConnectors, useDisconnect } from 'wagmi'
+import { Demo } from '@/components/Demo'
 
-function App() {
-  const connection = useConnection()
-  const { connect, status, error } = useConnect()
-  const connectors = useConnectors()
-  const { disconnect } = useDisconnect()
+export default function Home() {
+  const scrollToDemo = () => {
+    const demoSection = document.getElementById('demo-section')
+    if (demoSection) {
+      demoSection.scrollIntoView({ behavior: 'smooth' })
+    }
+  }
 
   return (
-    <>
-      <div>
-        <h2>Connection</h2>
-
-        <div>
-          status: {connection.status}
-          <br />
-          addresses: {JSON.stringify(connection.addresses)}
-          <br />
-          chainId: {connection.chainId}
+    <div className="page">
+      {/* Hero Section */}
+      <section className="hero">
+        <div className="hero-content">
+          <h1 className="hero-title">ERC-8092</h1>
+          <p className="hero-subtitle">Associated Accounts</p>
+          <p className="hero-description">
+            A standard for establishing and verifying associations between blockchain accounts. 
+            Publicly declare, prove, and revoke relationships between addresses with cryptographic guarantees.
+          </p>
+          <div className="hero-features">
+            <div className="feature">
+              <span className="feature-icon">🔗</span>
+              <span>Link Multiple Wallets</span>
+            </div>
+            <div className="feature">
+              <span className="feature-icon">✍️</span>
+              <span>EIP-712 Signatures</span>
+            </div>
+            <div className="feature">
+              <span className="feature-icon">⛓️</span>
+              <span>Onchain Storage</span>
+            </div>
+          </div>
+          <button onClick={scrollToDemo} className="try-demo-btn">
+            Try Demo
+            <span className="arrow">↓</span>
+          </button>
         </div>
+        <div className="hero-visual">
+          <div className="orbit-container">
+            <div className="orbit orbit-1"></div>
+            <div className="orbit orbit-2"></div>
+            <div className="center-node"></div>
+            <div className="satellite satellite-1"></div>
+            <div className="satellite satellite-2"></div>
+          </div>
+        </div>
+      </section>
 
-        {connection.status === 'connected' && (
-          <button type="button" onClick={() => disconnect()}>
-            Disconnect
-          </button>
-        )}
-      </div>
-
-      <div>
-        <h2>Connect</h2>
-        {connectors.map((connector) => (
-          <button
-            key={connector.uid}
-            onClick={() => connect({ connector })}
-            type="button"
-          >
-            {connector.name}
-          </button>
-        ))}
-        <div>{status}</div>
-        <div>{error?.message}</div>
-      </div>
-    </>
+      {/* Demo Section */}
+      <section id="demo-section" className="demo-section">
+        <div className="demo-header">
+          <h2>Interactive Demo</h2>
+          <p>Associate two wallets you control using ERC-8092</p>
+        </div>
+        <Demo />
+      </section>
+    </div>
   )
 }
-
-export default App
