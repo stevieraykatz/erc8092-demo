@@ -2,11 +2,11 @@
 
 import { useState, useEffect } from 'react'
 import { type Address, type Hex, isAddress, isHex } from 'viem'
-import { useConnection, useConnect, useConnectors, useDisconnect, useSwitchChain, useSignTypedData, useEnsAddress } from 'wagmi'
+import { useEnsAddress } from 'wagmi'
 import { baseSepolia, mainnet } from 'wagmi/chains'
 import type { FlowStep, AssociatedAccountRecord, SignedAssociationRecord } from '@/lib/types'
-import { KEY_TYPES, addressToErc7930 } from '@/lib/types'
-import { EIP712_DOMAIN, ASSOCIATED_ACCOUNT_RECORD_TYPES } from '@/lib/eip712'
+import { addressToErc7930 } from '@/lib/types'
+import { useWalletConnection, useAssociationSigning, useAssociationStorage, useAssociationRevocation } from '@/hooks'
 
 interface ControlPanelProps {
   flowStep: FlowStep
@@ -25,23 +25,10 @@ export function ControlPanel({
   sar, 
   setSar 
 }: ControlPanelProps) {
-  const connection = useConnection()
-  const { connect } = useConnect()
-  const connectors = useConnectors()
-  const { disconnect } = useDisconnect()
-  const { switchChain } = useSwitchChain()
-  const { signTypedDataAsync } = useSignTypedData()
-
-  // Derive connection state
-  const isConnected = connection.status === 'connected'
-  const address = connection.addresses?.[0]
-  const chainId = connection.chainId
-  const chainName = connection.chain?.name
-
+  // Local state
   const [approverInput, setApproverInput] = useState('')
   const [initiatorAddress, setInitiatorAddress] = useState<Address | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [isProcessing, setIsProcessing] = useState(false)
   const [awaitingInitiatorConnect, setAwaitingInitiatorConnect] = useState(true)
   const [awaitingApproverConnect, setAwaitingApproverConnect] = useState(false)
   
@@ -51,7 +38,57 @@ export function ControlPanel({
   const [interfaceIdInput, setInterfaceIdInput] = useState('')
   const [dataInput, setDataInput] = useState('')
 
-  // ENS resolution - check if input looks like an ENS name
+  // Custom hooks
+  const {
+    isConnected,
+    address,
+    chainId,
+    chainName,
+    isWrongChain,
+    handleConnect,
+    handleDisconnect,
+    handleSwitchNetwork,
+  } = useWalletConnection()
+
+  const {
+    isProcessing,
+    handleSignInitiator,
+    handleSignApprover,
+  } = useAssociationSigning({
+    aar,
+    sar,
+    setSar,
+    setFlowStep,
+    setError,
+  })
+
+  const {
+    txHash,
+    isWritePending,
+    isConfirming,
+    associationId,
+    handleStoreAssociation,
+  } = useAssociationStorage({
+    aar,
+    sar,
+    flowStep,
+    setFlowStep,
+    setError,
+  })
+
+  const {
+    revokeTxHash,
+    isRevokePending,
+    isRevokeConfirming,
+    handleRevoke,
+  } = useAssociationRevocation({
+    associationId,
+    sar,
+    setSar,
+    setError,
+  })
+
+  // ENS resolution
   const isEnsName = approverInput.includes('.') && !approverInput.startsWith('0x')
   const { data: resolvedAddress, isLoading: isResolvingEns } = useEnsAddress({
     name: isEnsName ? approverInput : undefined,
@@ -64,13 +101,6 @@ export function ControlPanel({
   // Check if approver matches initiator
   const isSameAsInitiator = !!(initiatorAddress && effectiveApproverAddress && 
     effectiveApproverAddress.toLowerCase() === initiatorAddress.toLowerCase())
-
-  // Check if on wrong chain
-  const isWrongChain = isConnected && chainId !== baseSepolia.id
-
-  const handleSwitchNetwork = () => {
-    switchChain({ chainId: baseSepolia.id })
-  }
 
   // Track when wallet disconnects so we can detect new connections
   useEffect(() => {
@@ -89,7 +119,6 @@ export function ControlPanel({
     if (flowStep === 'connect-initiator' && isConnected && address && awaitingInitiatorConnect) {
       setInitiatorAddress(address)
       setAwaitingInitiatorConnect(false)
-      // Populate initiator in AAR immediately
       setAar({
         ...aar,
         initiator: addressToErc7930(address, baseSepolia.id),
@@ -110,13 +139,6 @@ export function ControlPanel({
       setAwaitingApproverConnect(false)
     }
   }, [flowStep, isConnected, address, effectiveApproverAddress, awaitingApproverConnect, setFlowStep])
-
-  const handleConnectWallet = () => {
-    const injected = connectors.find(c => c.id === 'injected') || connectors[0]
-    if (injected) {
-      connect({ connector: injected })
-    }
-  }
 
   const handleSubmitApprover = () => {
     if (!initiatorAddress) {
@@ -181,94 +203,16 @@ export function ControlPanel({
     setFlowStep('sign-initiator')
   }
 
-  const handleSignInitiator = async () => {
-    setIsProcessing(true)
-    setError(null)
-    try {
-      const signature = await signTypedDataAsync({
-        domain: EIP712_DOMAIN,
-        types: ASSOCIATED_ACCOUNT_RECORD_TYPES,
-        primaryType: 'AssociatedAccountRecord',
-        message: {
-          initiator: aar.initiator,
-          approver: aar.approver,
-          validAt: Number(aar.validAt),
-          validUntil: Number(aar.validUntil),
-          interfaceId: aar.interfaceId,
-          data: aar.data,
-        },
-      })
-      setSar({
-        ...sar,
-        initiatorSignature: signature,
-        initiatorKeyType: KEY_TYPES.K1,
-      })
-      // Disconnect so user can connect approver wallet
-      disconnect()
-      setFlowStep('connect-approver')
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Signing failed')
-    } finally {
-      setIsProcessing(false)
-    }
-  }
-
-  const handleSignApprover = async () => {
-    setIsProcessing(true)
-    setError(null)
-    try {
-      const signature = await signTypedDataAsync({
-        domain: EIP712_DOMAIN,
-        types: ASSOCIATED_ACCOUNT_RECORD_TYPES,
-        primaryType: 'AssociatedAccountRecord',
-        message: {
-          initiator: aar.initiator,
-          approver: aar.approver,
-          validAt: Number(aar.validAt),
-          validUntil: Number(aar.validUntil),
-          interfaceId: aar.interfaceId,
-          data: aar.data,
-        },
-      })
-      setSar({
-        ...sar,
-        approverSignature: signature,
-        approverKeyType: KEY_TYPES.K1,
-      })
-      setFlowStep('store-association')
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Signing failed')
-    } finally {
-      setIsProcessing(false)
-    }
-  }
-
-  const handleStoreAssociation = () => {
-    // In a real app, this would call the AssociationsStore contract
-    // For demo purposes, we just mark as complete
-    setFlowStep('complete')
-  }
-
-  const handleRevoke = () => {
-    const now = BigInt(Math.floor(Date.now() / 1000))
-    setSar({
-      ...sar,
-      revokedAt: now,
-    })
-  }
-
   const handleReset = () => {
-    disconnect()
+    handleDisconnect()
     setFlowStep('connect-initiator')
     setApproverInput('')
     setInitiatorAddress(null)
     setError(null)
-    // Reset optional fields
     setShowAdvanced(false)
     setValidUntilInput('')
     setInterfaceIdInput('')
     setDataInput('')
-    // Set to false - the disconnect tracking useEffect will set to true after disconnect completes
     setAwaitingInitiatorConnect(false)
     setAwaitingApproverConnect(false)
     setAar({
@@ -326,7 +270,7 @@ export function ControlPanel({
                   Switch to Base Sepolia
                 </button>
               )}
-              <button onClick={() => disconnect()} className="disconnect-btn">
+              <button onClick={handleDisconnect} className="disconnect-btn">
                 Disconnect
               </button>
             </div>
@@ -341,7 +285,7 @@ export function ControlPanel({
         {flowStep === 'connect-initiator' && (
           <div className="step-content">
             <p>Connect your Initiator wallet</p>
-            <button onClick={handleConnectWallet} className="primary-btn">
+            <button onClick={handleConnect} className="primary-btn">
               Connect Wallet
             </button>
           </div>
@@ -356,6 +300,8 @@ export function ControlPanel({
               onChange={(e) => setApproverInput(e.target.value)}
               placeholder="0x... or vitalik.eth"
               className="address-input"
+              autoComplete="off"
+              data-1p-ignore
             />
             {isEnsName && (
               <div className="ens-status">
@@ -397,6 +343,8 @@ export function ControlPanel({
                     onChange={(e) => setValidUntilInput(e.target.value)}
                     placeholder="0"
                     className="optional-input"
+                    autoComplete="off"
+                    data-1p-ignore
                   />
                 </div>
                 <div className="optional-field">
@@ -409,6 +357,8 @@ export function ControlPanel({
                     onChange={(e) => setInterfaceIdInput(e.target.value)}
                     placeholder="0x00000000"
                     className="optional-input"
+                    autoComplete="off"
+                    data-1p-ignore
                   />
                 </div>
                 <div className="optional-field">
@@ -421,6 +371,8 @@ export function ControlPanel({
                     onChange={(e) => setDataInput(e.target.value)}
                     placeholder="0x"
                     className="optional-input"
+                    autoComplete="off"
+                    data-1p-ignore
                   />
                 </div>
               </div>
@@ -479,9 +431,25 @@ export function ControlPanel({
         {flowStep === 'store-association' && (
           <div className="step-content">
             <p>Store the association onchain</p>
-            <button onClick={handleStoreAssociation} className="primary-btn">
-              Store Association
+            <button 
+              onClick={handleStoreAssociation} 
+              className="primary-btn"
+              disabled={isWritePending || isConfirming}
+            >
+              {isWritePending ? 'Confirm in Wallet...' : isConfirming ? 'Storing...' : 'Store Association'}
             </button>
+            {txHash && (
+              <div className="tx-status">
+                <a 
+                  href={`https://sepolia.basescan.org/tx/${txHash}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="tx-link"
+                >
+                  View on BaseScan ↗
+                </a>
+              </div>
+            )}
           </div>
         )}
 
@@ -489,9 +457,27 @@ export function ControlPanel({
           <div className="step-content">
             <p className="success">✓ Association complete!</p>
             {sar.revokedAt === 0n ? (
-              <button onClick={handleRevoke} className="danger-btn">
-                Revoke Association
-              </button>
+              <>
+                <button 
+                  onClick={() => handleRevoke()} 
+                  className="danger-btn"
+                  disabled={isRevokePending || isRevokeConfirming}
+                >
+                  {isRevokePending ? 'Confirm in Wallet...' : isRevokeConfirming ? 'Revoking...' : 'Revoke Association'}
+                </button>
+                {revokeTxHash && (
+                  <div className="tx-status">
+                    <a 
+                      href={`https://sepolia.basescan.org/tx/${revokeTxHash}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="tx-link"
+                    >
+                      View on BaseScan ↗
+                    </a>
+                  </div>
+                )}
+              </>
             ) : (
               <p className="revoked">Association has been revoked</p>
             )}
@@ -528,4 +514,3 @@ function getStepNumber(step: FlowStep): number {
   ]
   return steps.indexOf(step) + 1
 }
-

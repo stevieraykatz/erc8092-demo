@@ -75,6 +75,7 @@ export function RecordDisplay({ aar, sar }: RecordDisplayProps) {
             value={aar.validUntil.toString()} 
             type="uint40"
             isEmpty={aar.validUntil === 0n}
+            timestamp={aar.validUntil}
             isOptional
           />
           <RecordField 

@@ -571,6 +571,23 @@ body {
   cursor: not-allowed;
 }
 
+/* Transaction Status */
+.tx-status {
+  margin-top: 0.75rem;
+  text-align: center;
+}
+
+.tx-link {
+  font-size: 0.8125rem;
+  color: var(--accent-secondary);
+  text-decoration: none;
+  font-family: var(--font-mono);
+}
+
+.tx-link:hover {
+  text-decoration: underline;
+}
+
 .danger-btn {
   width: 100%;
   padding: 0.75rem 1.5rem;
